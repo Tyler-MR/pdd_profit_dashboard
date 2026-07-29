@@ -81,6 +81,120 @@ function demoPage(rows, page = 1, size = 20) {
   return { data: rows.slice((safePage - 1) * safeSize, safePage * safeSize), total, page: safePage, size: safeSize, pages };
 }
 
+function demoLinkSummary(rows, params = {}) {
+  const groups = new Map();
+  const sum = (value) => Number(value || 0);
+  const ratio = (numerator, denominator) => denominator ? Number((numerator / denominator * 100).toFixed(1)) : 0;
+  const brand = (store) => {
+    const text = String(store || '');
+    if (text.includes('浪奇')) return '浪奇';
+    if (text.includes('威王') || text.toUpperCase().includes('VEWIN')) return '威王';
+    if (text.includes('舒蕾') || text.toUpperCase().includes('SLEK')) return '舒蕾';
+    return '白牌';
+  };
+  const filteredRows = rows.filter((row) => demoRowMatches(row, params));
+  filteredRows.forEach((row) => {
+    const linkId = String(row[demoKeys.linkId] ?? '');
+    if (!linkId) return;
+    const current = groups.get(linkId) || {
+      linkId,
+      productCode: row[demoKeys.productCode] || '',
+      title: row[demoKeys.title] || '',
+      storeName: row[demoKeys.storeName] || '',
+      person: row[demoKeys.person] || '',
+      dates: [],
+      orders: 0,
+      revenue: 0,
+      cost: 0,
+      shipping: 0,
+      grossProfit: 0,
+      techServiceFee: 0,
+      estimatedAfterSale: 0,
+      promotion: 0,
+      freightInsurance: 0,
+      tax: 0,
+      platformProfit: 0,
+    };
+    current.productCode ||= row[demoKeys.productCode] || '';
+    current.title ||= row[demoKeys.title] || '';
+    current.storeName ||= row[demoKeys.storeName] || '';
+    current.person ||= row[demoKeys.person] || '';
+    current.dates.push(String(row[demoKeys.date] || '').slice(0, 10));
+    current.orders += sum(row['单量']);
+    current.revenue += sum(row['收入']);
+    current.cost += sum(row['成本']);
+    current.shipping += sum(row['快递']);
+    current.grossProfit += sum(row['毛利']);
+    current.techServiceFee += sum(row['技术服务费']);
+    current.estimatedAfterSale += sum(row['预估售后']);
+    current.promotion += sum(row['推广费']);
+    current.freightInsurance += sum(row['运费险']);
+    current.tax += sum(row['税费']);
+    current.platformProfit += sum(row['平台利润']);
+    groups.set(linkId, current);
+  });
+  const toSummaryRow = (group) => {
+    const dates = [...new Set(group.dates.filter(Boolean))].sort();
+    const costShipping = group.cost + group.shipping;
+    return {
+      linkId: group.linkId,
+      productCode: group.productCode,
+      title: group.title,
+      storeName: group.storeName,
+      brand: brand(group.storeName),
+      person: group.person,
+      firstDate: dates[0] || '',
+      lastDate: dates.at(-1) || '',
+      dataDays: dates.length,
+      orders: Math.round(group.orders),
+      revenue: Number(group.revenue.toFixed(2)),
+      cost: Number(group.cost.toFixed(2)),
+      costPct: ratio(group.cost, group.revenue),
+      shipping: Number(group.shipping.toFixed(2)),
+      shippingPct: ratio(group.shipping, group.revenue),
+      costShipping: Number(costShipping.toFixed(2)),
+      costShippingPct: ratio(costShipping, group.revenue),
+      grossProfit: Number(group.grossProfit.toFixed(2)),
+      grossMargin: ratio(group.grossProfit, group.revenue),
+      techServiceFee: Number(group.techServiceFee.toFixed(2)),
+      estimatedAfterSale: Number(group.estimatedAfterSale.toFixed(2)),
+      promotion: Number(group.promotion.toFixed(2)),
+      promotionPct: ratio(group.promotion, group.revenue),
+      freightInsurance: Number(group.freightInsurance.toFixed(2)),
+      tax: Number(group.tax.toFixed(2)),
+      platformProfit: Number(group.platformProfit.toFixed(2)),
+      profitRate: ratio(group.platformProfit, group.revenue),
+    };
+  };
+  const allRows = [...groups.values()].map(toSummaryRow).sort((left, right) => right.revenue - left.revenue);
+  const totals = allRows.reduce((result, row) => {
+    result.orders += row.orders;
+    result.revenue += row.revenue;
+    result.cost += row.cost;
+    result.shipping += row.shipping;
+    result.grossProfit += row.grossProfit;
+    result.promotion += row.promotion;
+    result.platformProfit += row.platformProfit;
+    return result;
+  }, { orders: 0, revenue: 0, cost: 0, shipping: 0, grossProfit: 0, promotion: 0, platformProfit: 0 });
+  const dates = [...new Set(filteredRows.map((row) => String(row[demoKeys.date] || '').slice(0, 10)).filter(Boolean))].sort();
+  const summary = {
+    links: allRows.length,
+    rows: filteredRows.length,
+    dataDays: dates.length,
+    firstDate: dates[0] || '',
+    lastDate: dates.at(-1) || '',
+    ...totals,
+    costPct: ratio(totals.cost, totals.revenue),
+    shippingPct: ratio(totals.shipping, totals.revenue),
+    grossMargin: ratio(totals.grossProfit, totals.revenue),
+    promotionPct: ratio(totals.promotion, totals.revenue),
+    profitRate: ratio(totals.platformProfit, totals.revenue),
+  };
+  const page = demoPage(allRows, params.page, params.size);
+  return { data: page.data, summary, total: page.total, page: page.page, size: page.size, pages: page.pages };
+}
+
 function emptyData() {
   return {
     grand: {},
@@ -127,6 +241,8 @@ export function useProfitData() {
     size: 20,
   });
   const linkDashboardLoading = ref(false);
+  const linkSummary = ref({ data: [], summary: {}, total: 0, page: 1, pages: 0, size: 20 });
+  const linkSummaryLoading = ref(false);
   const lastDataParams = ref({});
 
   const availableDates = computed(() => (data.value.dailyOverall || []).map((item) => String(item.date).slice(0, 10)).sort());
@@ -261,6 +377,33 @@ export function useProfitData() {
     }
   }
 
+  async function loadLinkSummary(params = {}) {
+    linkSummaryLoading.value = true;
+    try {
+      if (demoMode) {
+        const fixture = await loadDemoJson(`links-${demoPeriod}.json`);
+        linkSummary.value = demoLinkSummary(fixture?.data || [], params);
+        return;
+      }
+      const query = new URLSearchParams();
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') query.set(key, value);
+      });
+      const response = await request(`/api/v3/link-summary?${query.toString()}`);
+      if (!response?.success) throw new Error(response?.error || '链接汇总加载失败');
+      linkSummary.value = {
+        data: response.data || [],
+        summary: response.summary || {},
+        total: response.total || 0,
+        page: response.page || 1,
+        pages: response.pages || 0,
+        size: response.size || 20,
+      };
+    } finally {
+      linkSummaryLoading.value = false;
+    }
+  }
+
   async function saveTargets(month, config) {
     if (demoMode) {
       targets.value = { ...targets.value, [month]: config };
@@ -284,6 +427,15 @@ export function useProfitData() {
     });
   }
 
+  async function submitPromotionAdjust(payload) {
+    if (demoMode) return { success: true, demo: true, message: `Demo mode accepted ${payload?.link_ids?.length || 0} links` };
+    return request('/api/promotion-adjust', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  }
+
   return {
     data,
     status,
@@ -297,12 +449,16 @@ export function useProfitData() {
     linksLoading,
     linkDashboard,
     linkDashboardLoading,
+    linkSummary,
+    linkSummaryLoading,
     availableDates,
     loadAll,
     refresh,
     loadLinks,
     loadLinkDashboard,
+    loadLinkSummary,
     saveTargets,
     submitDelist,
+    submitPromotionAdjust,
   };
 }

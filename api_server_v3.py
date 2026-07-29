@@ -4,7 +4,7 @@
 2. API: MySQL → 聚合 → JSON (FastAPI :8090)
 3. 调度: 每小时自动 ETL + 手动 POST /api/v3/etl/run
 """
-import os, sys, json, re, shutil, subprocess, tempfile, threading, time, uuid
+import os, sys, json, re, shutil, subprocess, tempfile, threading, time, uuid, math
 from datetime import datetime, timedelta
 from collections import defaultdict
 from pathlib import Path
@@ -28,7 +28,7 @@ except ImportError:
     pass
 
 # ============ 配置 ============
-NETWORK_BASE = Path(os.getenv("PROFIT_NETWORK_BASE", r"\\192.168.16.31\拼多多链接利润率\日利润率"))
+NETWORK_BASE = Path(os.getenv("PROFIT_NETWORK_BASE", r"\\192.168.16.7\拼多多链接利润率\日利润率"))
 PROMOTION_BASE = Path(os.getenv("PROFIT_PROMOTION_BASE", r"\\192.168.16.26\Users\Financial\Desktop\A.影刀\拼多多\平台推广"))
 LOCAL_CACHE = Path(os.getenv("PROFIT_LOCAL_CACHE", str(Path(__file__).with_name("cache_v3_etl"))))
 MYSQL_CFG = {
@@ -80,22 +80,23 @@ def safe_copy(remote, local_dir):
     return local_path
 
 def list_xlsx_files():
-    """递归列出利润率工作簿，排除明确标记为无需读取的内部文件夹。"""
+    """只列出 6月、7月目录下的直接 xlsx 文件，不递归扫描子目录。"""
     base = Path(NETWORK_BASE)
     if not base.is_dir():
         print(f"  ⚠ 利润率目录不存在或不可访问: {base}")
         return []
 
     files = []
-    for path in base.rglob("*.xlsx"):
-        if path.name.startswith("~$") or "拼多多链接利润率" not in path.name:
+    for month, month_name in ((6, "6月"), (7, "7月")):
+        month_dir = base / month_name
+        if not month_dir.is_dir():
             continue
-        relative_parts = path.relative_to(base).parts[:-1]
-        if any("不需要读取" in part for part in relative_parts):
-            continue
-        match = re.search(r"(\d{1,2})月", "/".join(relative_parts)) or re.search(r"拼多多链接利润率(\d{4})-(\d{2})-", path.name)
-        month = int(match.group(1) if match and len(match.groups()) == 1 else match.group(2)) if match else 0
-        files.append((month, path))
+        for path in month_dir.iterdir():
+            if not path.is_file() or path.suffix.lower() != ".xlsx":
+                continue
+            if path.name.startswith("~$") or "拼多多链接利润率" not in path.name:
+                continue
+            files.append((month, path))
     return sorted(files, key=lambda item: (item[0], item[1].name))
 
 # ============ ETL: xlsx → MySQL ============
@@ -729,89 +730,303 @@ def refresh_data():
     """刷新数据：重新从 MySQL 读取（数据由定时 ETL 或手动 /api/v3/etl/run 更新）"""
     return {"success": True, "message": "数据已就绪，请重新加载 /api/v3/data", "timestamp": datetime.now().isoformat()}
 
-# ============ 下架任务队列（统一由 FastAPI 管理）============
-DELIST_FILE = Path(os.getenv("PROFIT_DELIST_FILE", str(Path(__file__).with_name("delist_tasks.json"))))
-_delist_lock = threading.Lock()
+# ============ 统一操作任务队列（下架 + 调整投产）============
+OPERATION_FILE = Path(os.getenv("PROFIT_OPERATION_FILE", str(Path(__file__).with_name("operation_tasks.json"))))
+LEGACY_DELIST_FILE = Path(os.getenv("PROFIT_DELIST_FILE", str(Path(__file__).with_name("delist_tasks.json"))))
+LEGACY_ADJUST_FILE = Path(os.getenv("PROFIT_ADJUST_FILE", str(Path(__file__).with_name("promotion_adjust_tasks.json"))))
+_operation_lock = threading.Lock()
 
-def _read_delist_tasks():
+OPERATION_NAMES = {
+    "delist": "产品下架",
+    "promotion_adjust": "调整投产",
+}
+PROMOTION_ADJUST_PRESETS = {
+    "maintenance-005": {"label": "日常维护", "display": "+0.05", "value": 0.05},
+    "serious-loss-01": {"label": "亏损严重", "display": "+0.1", "value": 0.1},
+    "serious-loss-02": {"label": "亏损严重", "display": "+0.2", "value": 0.2},
+    "maintenance-001": {"label": "日常维护", "display": "+0.01", "value": 0.01},
+}
+
+
+def _format_adjustment_display(direction, value):
+    sign = "+" if direction == "up" else "-"
+    number = f"{float(value):.2f}".rstrip("0").rstrip(".")
+    return f"{sign}{number}"
+
+
+def _resolve_promotion_adjustment(data):
+    """解析并规范化投产调整档次，同时兼容旧版 direction/value 请求。"""
+    direction = str(data.get("direction", "")).strip().lower()
+    if direction not in {"up", "down"}:
+        return None, "调整方向必须是 up 或 down"
+
+    raw_value = data.get("value", data.get("adjustment_value"))
     try:
-        with open(DELIST_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
+        value = float(raw_value)
+    except (TypeError, ValueError):
+        value = math.nan
+    if not math.isfinite(value) or value <= 0:
+        value = None
+
+    preset_key = str(
+        data.get("adjustment_preset_key")
+        or data.get("preset_key")
+        or data.get("adjustment_preset")
+        or ""
+    ).strip().lower()
+    preset = PROMOTION_ADJUST_PRESETS.get(preset_key) if preset_key else None
+    if preset_key and preset is None:
+        return None, "未知的投产调整档次"
+    if preset is not None:
+        if value is not None and not math.isclose(value, preset["value"], rel_tol=0, abs_tol=1e-9):
+            return None, "投产调整档次与调整数值不一致"
+        value = preset["value"]
+    if value is None:
+        return None, "调整数值必须是大于 0 的数字"
+
+    if preset is None and direction == "up":
+        for candidate_key, candidate in PROMOTION_ADJUST_PRESETS.items():
+            if math.isclose(value, candidate["value"], rel_tol=0, abs_tol=1e-9):
+                preset_key = candidate_key
+                preset = candidate
+                break
+
+    label = preset["label"] if preset else "自定义调整"
+    display = preset["display"] if preset and direction == "up" else _format_adjustment_display(direction, value)
+    return {
+        "adjustment_preset_key": preset_key or None,
+        "adjustment_label": label,
+        "adjustment_display": display,
+        "direction": direction,
+        "value": value,
+    }, None
+
+
+def _read_task_file(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) and isinstance(data.get("tasks"), list) else {"tasks": []}
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return {"tasks": []}
 
-def _write_delist_tasks(data):
-    DELIST_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(DELIST_FILE, "w", encoding="utf-8") as f:
+
+def _normalise_task(task, task_type):
+    item = dict(task)
+    item.setdefault("task_type", task_type)
+    item.setdefault("operation", item["task_type"])
+    item.setdefault("operation_type", item["task_type"])
+    item.setdefault("operation_name", OPERATION_NAMES.get(item["task_type"], item["task_type"]))
+    if item["task_type"] == "delist":
+        item.setdefault("operation_label", "产品下架")
+    elif item["task_type"] == "promotion_adjust":
+        adjustment, _ = _resolve_promotion_adjustment(item)
+        if adjustment:
+            for key, value in adjustment.items():
+                item.setdefault(key, value)
+            item.setdefault("operation_label", f"{adjustment['adjustment_label']} {adjustment['adjustment_display']}")
+        else:
+            item.setdefault("operation_label", "调整投产")
+    item.setdefault("status", "pending")
+    item.setdefault("completed_at", None)
+    item.setdefault("result", None)
+    item.setdefault("error", None)
+    return item
+
+
+def _read_operation_tasks():
+    """读取统一队列，并将旧的两个队列中的历史/待处理任务合并进来。"""
+    merged = []
+    seen_ids = set()
+    sources = (
+        (OPERATION_FILE, None),
+        (LEGACY_DELIST_FILE, "delist"),
+        (LEGACY_ADJUST_FILE, "promotion_adjust"),
+    )
+    for path, default_type in sources:
+        for task in _read_task_file(path).get("tasks", []):
+            if not isinstance(task, dict):
+                continue
+            task_id = str(task.get("id", "")).strip()
+            if task_id and task_id in seen_ids:
+                continue
+            task_type = task.get("task_type") or task.get("operation_type") or task.get("operation") or default_type or "delist"
+            task = _normalise_task(task, task_type)
+            if task_id:
+                seen_ids.add(task_id)
+            merged.append(task)
+    return {"tasks": merged}
+
+
+def _write_operation_tasks(data):
+    OPERATION_FILE.parent.mkdir(parents=True, exist_ok=True)
+    with open(OPERATION_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
 
-@app.post("/api/delist")
-async def delist_submit(request: Request):
-    """提交下架任务"""
-    data = await request.json()
-    link_ids = data.get("link_ids", [])
-    if not link_ids:
-        return {"error": "请提供link_ids"}
-    with _delist_lock:
-        tasks = _read_delist_tasks()
-        task = {
-            "id": uuid.uuid4().hex[:12],
-            "link_ids": link_ids,
-            "count": len(link_ids),
-            "store_names": data.get("store_names", []),
-            "store_count": len(data.get("store_names", [])),
-            "operator": data.get("operator", ""),
-            "status": "pending",
-            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "completed_at": None,
-            "result": None,
-            "error": None,
-        }
-        tasks["tasks"].append(task)
-        _write_delist_tasks(tasks)
-    return {"success": True, "task": task}
+
+def _pending_tasks(task_type=None):
+    tasks = _read_operation_tasks().get("tasks", [])
+    return [
+        task for task in tasks
+        if task.get("status") == "pending" and (task_type is None or task.get("task_type") == task_type)
+    ]
 
 
-@app.get("/api/delist/pending")
-async def delist_pending():
-    """供 B 电脑下架执行脚本拉取待处理任务。"""
-    with _delist_lock:
-        tasks = _read_delist_tasks()
-        pending = [task for task in tasks.get("tasks", []) if task.get("status") == "pending"]
-    return {"tasks": pending, "count": len(pending)}
+def _history_tasks(task_type=None):
+    tasks = _read_operation_tasks().get("tasks", [])
+    if task_type is not None:
+        tasks = [task for task in tasks if task.get("task_type") == task_type]
+    return list(reversed(tasks[-50:]))
 
 
-@app.post("/api/delist/complete")
-async def delist_complete(request: Request):
-    """供 B 电脑下架执行脚本回写任务结果。"""
-    data = await request.json()
+def _complete_operation_task(data):
     task_id = str(data.get("task_id", "")).strip()
     if not task_id:
         return JSONResponse({"error": "请提供task_id"}, status_code=400)
 
     result = str(data.get("result", "")).strip().lower()
-    status = "completed" if result == "ok" else "failed"
-    with _delist_lock:
-        tasks = _read_delist_tasks()
+    task_status = "completed" if result == "ok" else "failed"
+    with _operation_lock:
+        tasks = _read_operation_tasks()
         for task in tasks.get("tasks", []):
             if task.get("id") == task_id and task.get("status") == "pending":
-                task["status"] = status
+                task["status"] = task_status
                 task["completed_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 task["result"] = data.get("result", "")
                 task["error"] = data.get("error", "")
-                _write_delist_tasks(tasks)
+                _write_operation_tasks(tasks)
                 return {"success": True, "task": task}
-
     return JSONResponse({"error": "任务不存在或已处理"}, status_code=404)
+
+
+def _create_operation_task(task_type, data):
+    raw_link_ids = data.get("link_ids", [])
+    link_ids = [str(link_id).strip() for link_id in raw_link_ids if str(link_id).strip()]
+    if not link_ids:
+        return None, JSONResponse({"error": "请至少选择一个链接"}, status_code=400)
+
+    raw_store_names = data.get("store_names", [])
+    store_names = raw_store_names if isinstance(raw_store_names, list) else []
+    store_names = [str(store_name).strip() for store_name in store_names[:len(link_ids)]]
+    store_names.extend([""] * (len(link_ids) - len(store_names)))
+
+    task = {
+        "id": uuid.uuid4().hex[:12],
+        "task_type": task_type,
+        "operation": task_type,
+        "operation_type": task_type,
+        "operation_name": OPERATION_NAMES[task_type],
+        "operation_label": OPERATION_NAMES[task_type],
+        "link_ids": link_ids,
+        "count": len(link_ids),
+        "store_names": store_names,
+        "store_count": len([name for name in store_names if name]),
+        "operator": str(data.get("operator", "")).strip(),
+        "status": "pending",
+        "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "completed_at": None,
+        "result": None,
+        "error": None,
+    }
+
+    if task_type == "promotion_adjust":
+        adjustment, adjustment_error = _resolve_promotion_adjustment(data)
+        if adjustment_error:
+            return None, JSONResponse({"error": adjustment_error}, status_code=400)
+        task.update(adjustment)
+        task["operation_label"] = f"{adjustment['adjustment_label']} {adjustment['adjustment_display']}"
+
+    with _operation_lock:
+        tasks = _read_operation_tasks()
+        tasks.setdefault("tasks", []).append(task)
+        _write_operation_tasks(tasks)
+    return task, None
+
+
+@app.post("/api/operation")
+async def operation_submit(request: Request):
+    """统一提交入口；task_type 为 delist 或 promotion_adjust。"""
+    data = await request.json()
+    task_type = str(data.get("task_type", data.get("operation_type", data.get("operation", "")))).strip().lower()
+    if task_type not in {"delist", "promotion_adjust"}:
+        return JSONResponse({"error": "task_type 必须是 delist 或 promotion_adjust"}, status_code=400)
+    task, error = _create_operation_task(task_type, data)
+    if error:
+        return error
+    return {"success": True, "task": task}
+
+
+@app.get("/api/operation/pending")
+async def operation_pending():
+    with _operation_lock:
+        tasks = _pending_tasks()
+    return {"tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/operation/complete")
+async def operation_complete(request: Request):
+    return _complete_operation_task(await request.json())
+
+
+@app.get("/api/operation/history")
+async def operation_history():
+    with _operation_lock:
+        tasks = _history_tasks()
+    return {"tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/delist")
+async def delist_submit(request: Request):
+    task, error = _create_operation_task("delist", await request.json())
+    if error:
+        return error
+    return {"success": True, "task": task}
+
+
+@app.get("/api/delist/pending")
+async def delist_pending():
+    with _operation_lock:
+        tasks = _pending_tasks("delist")
+    return {"tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/delist/complete")
+async def delist_complete(request: Request):
+    return _complete_operation_task(await request.json())
 
 
 @app.get("/api/delist/history")
 async def delist_history():
-    """查看最近的下架任务记录。"""
-    with _delist_lock:
-        tasks = _read_delist_tasks()
-        history = list(reversed(tasks.get("tasks", [])[-50:]))
-    return {"tasks": history, "count": len(history)}
+    with _operation_lock:
+        tasks = _history_tasks("delist")
+    return {"tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/promotion-adjust")
+async def promotion_adjust_submit(request: Request):
+    task, error = _create_operation_task("promotion_adjust", await request.json())
+    if error:
+        return error
+    return {"success": True, "task": task}
+
+
+@app.get("/api/promotion-adjust/pending")
+async def promotion_adjust_pending():
+    with _operation_lock:
+        tasks = _pending_tasks("promotion_adjust")
+    return {"tasks": tasks, "count": len(tasks)}
+
+
+@app.post("/api/promotion-adjust/complete")
+async def promotion_adjust_complete(request: Request):
+    return _complete_operation_task(await request.json())
+
+
+@app.get("/api/promotion-adjust/history")
+async def promotion_adjust_history():
+    with _operation_lock:
+        tasks = _history_tasks("promotion_adjust")
+    return {"tasks": tasks, "count": len(tasks)}
 
 def _add_range(where, params, col, gte, lte):
     """添加数值范围条件"""
@@ -1040,6 +1255,169 @@ def get_links(
             "size": size,
             "pages": (total + size - 1) // size if total > 0 else 0
         }
+    finally:
+        conn.close()
+
+def _link_summary_brand(store):
+    store = str(store or "")
+    if "浪奇" in store:
+        return "浪奇"
+    if "威王" in store or "VEWIN" in store.upper():
+        return "威王"
+    if "舒蕾" in store or "SLEK" in store.upper():
+        return "舒蕾"
+    return "白牌"
+
+def _summary_ratio(numerator, denominator):
+    numerator = float(numerator or 0)
+    denominator = float(denominator or 0)
+    return round(numerator / denominator * 100, 1) if denominator else 0.0
+
+@app.get("/api/v3/link-summary")
+def get_link_summary(
+    page: int = Query(1, ge=1),
+    size: int = Query(20, ge=1, le=100),
+    search: str = Query(default=""),
+    start: str = Query(default=None),
+    end: str = Query(default=None),
+    link_ids: str = Query(default=None),
+    product_code: str = Query(default=None),
+    store_name: str = Query(default=None),
+    store_person: str = Query(default=None),
+):
+    """按链接 ID 聚合指定日期范围内的数据，并重新计算所有比例字段。"""
+    conn = get_mysql()
+    try:
+        where = ["`链接id` IS NOT NULL", "`链接id` <> ''"]
+        params = []
+        if search:
+            where.append("(`链接id` LIKE %s OR `商品编码` LIKE %s OR `商品标题` LIKE %s OR `店铺名称` LIKE %s)")
+            like = f"%{search}%"
+            params.extend([like, like, like, like])
+        if start:
+            where.append("`数据日期` >= %s")
+            params.append(start)
+        if end:
+            where.append("`数据日期` <= %s")
+            params.append(end)
+        if link_ids:
+            ids = [item.strip() for item in link_ids.split(",") if item.strip()]
+            if ids:
+                placeholders = ",".join(["%s"] * len(ids))
+                where.append(f"`链接id` IN ({placeholders})")
+                params.extend(ids)
+        if product_code:
+            where.append("`商品编码` LIKE %s")
+            params.append(f"%{product_code}%")
+        if store_name:
+            where.append("`店铺名称` LIKE %s")
+            params.append(f"%{store_name}%")
+        if store_person:
+            where.append("`负责人` = %s")
+            params.append(store_person)
+        where_clause = " AND ".join(where)
+
+        cur = conn.cursor()
+        cur.execute(f"SELECT COUNT(DISTINCT `链接id`) FROM {TABLE_NAME} WHERE {where_clause}", params)
+        total = int(cur.fetchone()[0] or 0)
+
+        cur.execute(
+            f"SELECT COUNT(*) AS row_count, COUNT(DISTINCT `数据日期`) AS data_days, "
+            f"MIN(`数据日期`) AS first_date, MAX(`数据日期`) AS last_date, "
+            f"SUM(COALESCE(`单量`, 0)), SUM(COALESCE(`收入`, 0)) AS revenue, SUM(COALESCE(`成本`, 0)), "
+            f"SUM(COALESCE(`快递`, 0)), SUM(COALESCE(`毛利`, 0)), SUM(COALESCE(`技术服务费`, 0)), "
+            f"SUM(COALESCE(`预估售后`, 0)), SUM(COALESCE(`推广费`, 0)), SUM(COALESCE(`运费险`, 0)), "
+            f"SUM(COALESCE(`税费`, 0)), SUM(COALESCE(`平台利润`, 0)) "
+            f"FROM {TABLE_NAME} WHERE {where_clause}",
+            params,
+        )
+        total_row = cur.fetchone()
+        total_revenue = float(total_row[5] or 0)
+        total_cost = float(total_row[6] or 0)
+        total_shipping = float(total_row[7] or 0)
+        total_gross_profit = float(total_row[8] or 0)
+        total_promotion = float(total_row[11] or 0)
+        total_platform_profit = float(total_row[14] or 0)
+        summary = {
+            "links": total,
+            "rows": int(total_row[0] or 0),
+            "dataDays": int(total_row[1] or 0),
+            "firstDate": str(total_row[2])[:10] if total_row[2] else "",
+            "lastDate": str(total_row[3])[:10] if total_row[3] else "",
+            "orders": int(float(total_row[4] or 0)),
+            "revenue": round(total_revenue, 2),
+            "cost": round(total_cost, 2),
+            "shipping": round(total_shipping, 2),
+            "grossProfit": round(total_gross_profit, 2),
+            "promotion": round(total_promotion, 2),
+            "platformProfit": round(total_platform_profit, 2),
+            "costPct": _summary_ratio(total_cost, total_revenue),
+            "shippingPct": _summary_ratio(total_shipping, total_revenue),
+            "grossMargin": _summary_ratio(total_gross_profit, total_revenue),
+            "promotionPct": _summary_ratio(total_promotion, total_revenue),
+            "profitRate": _summary_ratio(total_platform_profit, total_revenue),
+        }
+
+        offset = (page - 1) * size
+        cur.execute(
+            f"SELECT `链接id`, MAX(`商品编码`), MAX(`商品标题`), MAX(`店铺名称`), MAX(`负责人`), "
+            f"MIN(`数据日期`) AS first_date, MAX(`数据日期`) AS last_date, COUNT(DISTINCT `数据日期`) AS data_days, "
+            f"SUM(COALESCE(`单量`, 0)), SUM(COALESCE(`收入`, 0)) AS revenue, SUM(COALESCE(`成本`, 0)), "
+            f"SUM(COALESCE(`快递`, 0)), SUM(COALESCE(`毛利`, 0)), SUM(COALESCE(`技术服务费`, 0)), "
+            f"SUM(COALESCE(`预估售后`, 0)), SUM(COALESCE(`推广费`, 0)), SUM(COALESCE(`运费险`, 0)), "
+            f"SUM(COALESCE(`税费`, 0)), SUM(COALESCE(`平台利润`, 0)) "
+            f"FROM {TABLE_NAME} WHERE {where_clause} "
+            f"GROUP BY `链接id` ORDER BY revenue DESC, last_date DESC, `链接id` "
+            f"LIMIT %s OFFSET %s",
+            params + [size, offset],
+        )
+        rows = []
+        for row in cur.fetchall():
+            revenue = float(row[9] or 0)
+            cost = float(row[10] or 0)
+            shipping = float(row[11] or 0)
+            gross_profit = float(row[12] or 0)
+            promotion = float(row[15] or 0)
+            platform_profit = float(row[18] or 0)
+            rows.append({
+                "linkId": str(row[0]),
+                "productCode": row[1] or "",
+                "title": row[2] or "",
+                "storeName": row[3] or "",
+                "brand": _link_summary_brand(row[3]),
+                "person": row[4] or "",
+                "firstDate": str(row[5])[:10] if row[5] else "",
+                "lastDate": str(row[6])[:10] if row[6] else "",
+                "dataDays": int(row[7] or 0),
+                "orders": int(float(row[8] or 0)),
+                "revenue": round(revenue, 2),
+                "cost": round(cost, 2),
+                "costPct": _summary_ratio(cost, revenue),
+                "shipping": round(shipping, 2),
+                "shippingPct": _summary_ratio(shipping, revenue),
+                "costShipping": round(cost + shipping, 2),
+                "costShippingPct": _summary_ratio(cost + shipping, revenue),
+                "grossProfit": round(gross_profit, 2),
+                "grossMargin": _summary_ratio(gross_profit, revenue),
+                "techServiceFee": round(float(row[13] or 0), 2),
+                "estimatedAfterSale": round(float(row[14] or 0), 2),
+                "promotion": round(promotion, 2),
+                "promotionPct": _summary_ratio(promotion, revenue),
+                "freightInsurance": round(float(row[16] or 0), 2),
+                "tax": round(float(row[17] or 0), 2),
+                "platformProfit": round(platform_profit, 2),
+                "profitRate": _summary_ratio(platform_profit, revenue),
+            })
+
+        return sanitize_json({
+            "success": True,
+            "data": rows,
+            "summary": summary,
+            "total": total,
+            "page": page,
+            "size": size,
+            "pages": (total + size - 1) // size if total > 0 else 0,
+        })
     finally:
         conn.close()
 
