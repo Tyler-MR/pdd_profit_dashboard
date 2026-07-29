@@ -38,9 +38,8 @@ function draw() {
   chart.resize();
 }
 
-onMounted(async () => {
-  await nextTick();
-  if (!chartEl.value) return;
+function initChart() {
+  if (chart || props.empty || !chartEl.value) return;
   chart = echarts.init(chartEl.value);
   chartClickHandler = (event) => {
     const x = Number(event?.offsetX ?? event?.zrX);
@@ -75,10 +74,17 @@ onMounted(async () => {
   chart.getZr().on('click', chartClickHandler);
   resizeObserver = new ResizeObserver(() => chart?.resize());
   resizeObserver.observe(chartEl.value);
-  draw();
-});
+}
 
-watch(() => [props.options, props.empty], draw, { deep: true });
+async function ensureChart() {
+  await nextTick();
+  initChart();
+  draw();
+}
+
+onMounted(ensureChart);
+
+watch(() => [props.options, props.empty], ensureChart, { deep: true });
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();

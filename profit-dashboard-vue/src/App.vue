@@ -79,7 +79,7 @@
           </article>
         </section>
 
-        <section v-else-if="activeTab !== 'admin' && activeTab !== 'links'" class="kpi-grid">
+        <section v-else-if="activeTab !== 'admin' && activeTab !== 'links' && activeTab !== 'link-summary'" class="kpi-grid">
           <article v-for="card in kpiCards" :key="card.label" class="kpi-card">
             <div class="kpi-topline"><span>{{ card.label }}</span><span class="kpi-icon">{{ card.icon }}</span></div>
             <strong>{{ card.value }}</strong>
@@ -306,11 +306,37 @@
               <button v-if="linkFilters.length" type="button" class="filter-confirm" title="应用筛选" @click="applyLinkFilters">✅</button>
               <button v-if="linkFilters.length" type="button" class="filter-clear" title="清除筛选" @click="clearLinkFilters">✕</button>
               <span v-if="linkFilterSummary" class="filter-result">{{ linkFilterSummary }}</span>
+              <button type="button" class="button primary compact" :disabled="linksLoading" @click="applyLinkFilters">🔎 查询</button>
               <button type="button" class="button secondary compact" @click="exportLinksCsv">📥 导出 CSV</button>
-              <button type="button" class="button primary compact" @click="refreshLinkData">🔄 刷新</button>
+              <button type="button" class="button secondary compact" :disabled="linksLoading" @click="refreshLinkData">🔄 刷新</button>
             </div>
           </section>
-          <section class="panel table-panel"><div class="table-toolbar"><span>{{ linksLoading ? '查询中…' : `第 ${linksMeta.page} / ${linksMeta.pages || 1} 页` }}</span><div><button class="button secondary compact" :disabled="linksMeta.page <= 1 || linksLoading" @click="fetchLinks(linksMeta.page - 1)">上一页</button><button class="button secondary compact" :disabled="linksMeta.page >= linksMeta.pages || linksLoading" @click="fetchLinks(linksMeta.page + 1)">下一页</button><button class="button danger compact" :disabled="!selectedLinks.length" @click="submitSelectedLinks">📦 产品下架</button></div></div><div class="table-scroll link-data-table-scroll"><table><thead><tr><th><input type="checkbox" :checked="allLinksSelected" @change="toggleAllLinks" /></th><th v-for="column in linkColumns" :key="column.key">{{ column.label }}</th></tr></thead><tbody><tr v-for="row in links" :key="`${row['链接id']}-${row['数据日期']}`"><td><input v-model="selectedLinks" type="checkbox" :value="row['链接id']" /></td><td v-for="column in linkColumns" :key="column.key" :class="column.tone">{{ formatLinkValue(row[column.key], column.key, row) }}</td></tr><tr v-if="!linksLoading && !links.length"><td :colspan="linkColumns.length + 1" class="empty-cell">暂无链接数据</td></tr></tbody></table></div></section>
+          <section class="panel table-panel"><div class="table-toolbar"><span>{{ linksLoading ? '查询中…' : `第 ${linksMeta.page} / ${linksMeta.pages || 1} 页` }}</span><div><button class="button secondary compact" :disabled="linksMeta.page <= 1 || linksLoading" @click="fetchLinks(linksMeta.page - 1)">上一页</button><button class="button secondary compact" :disabled="linksMeta.page >= linksMeta.pages || linksLoading" @click="fetchLinks(linksMeta.page + 1)">下一页</button><button class="button adjust compact" :disabled="!selectedLinks.length" @click="openPromotionAdjust">📊 调整投产</button><button class="button danger compact" :disabled="!selectedLinks.length" @click="submitSelectedLinks">📦 产品下架</button></div></div><div class="table-scroll link-data-table-scroll"><table><thead><tr><th><input type="checkbox" :checked="allLinksSelected" @change="toggleAllLinks" /></th><th v-for="column in linkColumns" :key="column.key">{{ column.label }}</th></tr></thead><tbody><tr v-for="row in links" :key="`${row['链接id']}-${row['数据日期']}`"><td><input v-model="selectedLinks" type="checkbox" :value="row['链接id']" /></td><td v-for="column in linkColumns" :key="column.key" :class="column.tone">{{ formatLinkValue(row[column.key], column.key, row) }}</td></tr><tr v-if="!linksLoading && !links.length"><td :colspan="linkColumns.length + 1" class="empty-cell">暂无链接数据</td></tr></tbody></table></div></section>
+        </section>
+
+        <section v-else-if="activeTab === 'link-summary'" class="link-summary-page">
+          <section class="panel link-summary-header">
+            <div class="panel-heading"><div><h2>📊 链接汇总数据板</h2><p>按链接 ID 聚合 · 金额求和 · 百分占比按当前周期重新计算</p></div><span class="panel-badge">{{ linkSummaryMeta.total.toLocaleString() }} 个链接</span></div>
+            <div class="link-summary-kpis">
+              <article><span>汇总链接数</span><strong>{{ linkSummaryTotals.links.toLocaleString() }}</strong><small>{{ linkSummaryTotals.rows.toLocaleString() }} 行明细</small></article>
+              <article><span>周期收入</span><strong>{{ formatSummaryWan(linkSummaryTotals.revenue) }}<em>万</em></strong><small>{{ linkSummaryTotals.dataDays }} 天</small></article>
+              <article><span>货品成本</span><strong>{{ formatSummaryWan(linkSummaryTotals.cost) }}<em>万</em></strong><small>成本占比 {{ formatSummaryPercent(linkSummaryTotals.costPct) }}</small></article>
+              <article><span>毛利</span><strong>{{ formatSummaryWan(linkSummaryTotals.grossProfit) }}<em>万</em></strong><small>毛利率 {{ formatSummaryPercent(linkSummaryTotals.grossMargin) }}</small></article>
+              <article><span>推广费</span><strong>{{ formatSummaryWan(linkSummaryTotals.promotion) }}<em>万</em></strong><small>推广占比 {{ formatSummaryPercent(linkSummaryTotals.promotionPct) }}</small></article>
+              <article><span>平台利润</span><strong :class="linkSummaryTotals.platformProfit >= 0 ? 'positive' : 'negative'">{{ formatSummaryWan(linkSummaryTotals.platformProfit) }}<em>万</em></strong><small>利润率 {{ formatSummaryPercent(linkSummaryTotals.profitRate) }}</small></article>
+            </div>
+          </section>
+
+          <section class="content-grid link-summary-chart-grid">
+            <ChartPanel title="链接收入排行" subtitle="Top 15 · 当前日期范围" :options="linkSummaryRevenueOption" :empty="!linkSummaryRows.length" :height="360" />
+            <ChartPanel title="链接利润率与推广占比" subtitle="Top 15 · 按收入排序" :options="linkSummaryRateOption" :empty="!linkSummaryRows.length" :height="360" />
+          </section>
+
+          <section class="panel table-panel wide link-summary-table-panel">
+            <div class="panel-heading"><div><h2>📋 链接 ID 聚合明细</h2><p>{{ linkSummaryTotals.firstDate || '—' }} 至 {{ linkSummaryTotals.lastDate || '—' }} · 比例字段按汇总后的分子 / 收入重新计算</p></div><span class="panel-badge">第 {{ linkSummaryMeta.page }} / {{ linkSummaryMeta.pages || 1 }} 页</span></div>
+            <div class="link-summary-toolbar"><label>搜索链接 <input v-model="linkSummaryQuery.search" placeholder="链接 ID / 商品编码 / 店铺" @keyup.enter="fetchLinkSummary(1)" /></label><label>每页 <select v-model.number="linkSummaryQuery.size" @change="fetchLinkSummary(1)"><option :value="20">20 条</option><option :value="50">50 条</option><option :value="100">100 条</option></select></label><button type="button" class="button primary compact" :disabled="linkSummaryLoading" @click="fetchLinkSummary(1)">{{ linkSummaryLoading ? '查询中…' : '🔎 查询' }}</button><button type="button" class="button secondary compact" :disabled="linkSummaryLoading" @click="fetchLinkSummary(1)">🔄 刷新</button><div class="link-pager"><button type="button" :disabled="linkSummaryMeta.page <= 1 || linkSummaryLoading" @click="fetchLinkSummary(linkSummaryMeta.page - 1)">上一页</button><button type="button" :disabled="linkSummaryMeta.page >= linkSummaryMeta.pages || linkSummaryLoading" @click="fetchLinkSummary(linkSummaryMeta.page + 1)">下一页</button></div></div>
+            <DataTable :columns="linkSummaryColumns" :rows="linkSummaryRows" />
+          </section>
         </section>
 
         <section v-else-if="activeTab === 'cost'" class="content-grid">
@@ -327,6 +353,24 @@
         </section>
       </template>
     </main>
+
+    <div v-if="adjustModalOpen" class="modal-backdrop" @click.self="closePromotionAdjust">
+      <section class="promotion-adjust-modal panel" role="dialog" aria-modal="true" aria-labelledby="promotion-adjust-title">
+        <div class="modal-header">
+          <div><h2 id="promotion-adjust-title">📊 调整投产</h2><p>已选择 {{ selectedLinks.length }} 条链接，请确认调整范围</p></div>
+          <button type="button" class="modal-close" aria-label="关闭弹窗" :disabled="adjustingPromotion" @click="closePromotionAdjust">×</button>
+        </div>
+        <div class="adjust-selection-list">
+          <div v-for="item in selectedLinkRows" :key="item.linkId" class="adjust-selection-item"><code>{{ item.linkId }}</code><span>{{ item.storeName || '未识别店铺' }}</span></div>
+        </div>
+         <div class="adjust-form">
+           <fieldset class="adjust-preset-fieldset"><legend>选择调整档次</legend><div class="adjust-preset-grid" role="radiogroup" aria-label="投产调整档次"><label v-for="preset in promotionAdjustPresets" :key="preset.key" class="adjust-preset" :class="{ 'is-selected': adjustPreset === preset.value }"><input v-model="adjustPreset" type="radio" name="promotion-adjust-preset" :value="preset.value" /><span class="adjust-preset-copy"><strong>{{ preset.label }}</strong><small>{{ preset.display }}</small></span></label></div></fieldset>
+           <p class="adjust-preset-hint">提交后将按选中的档次上调投产比。</p>
+         </div>
+        <p v-if="adjustMessage" class="adjust-message">{{ adjustMessage }}</p>
+        <div class="modal-actions"><button type="button" class="button secondary" :disabled="adjustingPromotion" @click="closePromotionAdjust">取消</button><button type="button" class="button primary" :disabled="adjustingPromotion" @click="submitPromotionAdjust">{{ adjustingPromotion ? '提交中…' : '确定提交' }}</button></div>
+      </section>
+    </div>
   </div>
 </template>
 
@@ -339,9 +383,10 @@ const navItems = [
   { key: 'goals', label: '目标进度', icon: '↗' },
   { key: 'overview', label: '负责人总览', icon: '◎' },
   { key: 'stores', label: '店铺明细', icon: '▦' },
-  { key: 'products', label: '商品分析', icon: '◇' },
-  { key: 'links', label: '链接明细', icon: '⌁' },
-  { key: 'cost', label: '成本结构', icon: '◒' },
+          { key: 'products', label: '商品分析', icon: '◇' },
+          { key: 'links', label: '链接明细', icon: '⌁' },
+  { key: 'link-summary', label: '链接汇总', icon: '▤' },
+          { key: 'cost', label: '成本结构', icon: '◒' },
   { key: 'admin', label: '管理中台', icon: '⚙' },
 ];
 
@@ -360,7 +405,7 @@ const colorTokens = Object.freeze({
 });
 const brandColors = Object.freeze({ 浪奇: colorTokens.blue, 白牌: colorTokens.gray, 威王: colorTokens.green, 舒蕾: colorTokens.purple });
 
-const { data, status, targets, loading, error, lastUpdated, links, linksMeta, linksLoading, linkFields: linkFieldsRef, linkDashboard, linkDashboardLoading, availableDates, loadAll, refresh, loadLinks, loadLinkDashboard, saveTargets, submitDelist } = useProfitData();
+const { data, status, targets, loading, error, lastUpdated, links, linksMeta, linksLoading, linkFields: linkFieldsRef, linkDashboard, linkDashboardLoading, linkSummary, linkSummaryLoading, availableDates, loadAll, refresh, loadLinks, loadLinkDashboard, loadLinkSummary, saveTargets, submitDelist, submitPromotionAdjust: sendPromotionAdjust } = useProfitData();
 // 字段接口首次加载或热更新期间可能暂时没有返回 ref；当前数据库字段仍由 linkFieldOrder 提供完整兜底。
 const linkFields = linkFieldsRef || ref([]);
 const activeTab = ref('goals');
@@ -377,7 +422,18 @@ const targetForm = reactive({ monthTarget: 0, profitRate: 0, persons: {}, brands
 const savingTargets = ref(false);
 const targetMessage = ref('');
 const selectedLinks = ref([]);
+const adjustModalOpen = ref(false);
+const adjustingPromotion = ref(false);
+ const promotionAdjustPresets = Object.freeze([
+   { key: 'maintenance-005', label: '日常维护', display: '+0.05', value: 0.05 },
+   { key: 'serious-loss-01', label: '亏损严重', display: '+0.1', value: 0.1 },
+   { key: 'serious-loss-02', label: '亏损严重', display: '+0.2', value: 0.2 },
+   { key: 'maintenance-001', label: '日常维护', display: '+0.01', value: 0.01 },
+ ]);
+ const adjustPreset = ref(0.05);
+const adjustMessage = ref('');
 const linkQuery = reactive({ search: '', store_person: '', profit_rate_lte: '', size: 20 });
+const linkSummaryQuery = reactive({ search: '', size: 20 });
 const globalFilters = reactive({ link_ids: '', product_code: '', store_name: '', store_person: '' });
 const linkDataDateStart = ref('');
 const linkDataDateEnd = ref('');
@@ -850,6 +906,79 @@ const linkDashboardMeta = computed(() => ({
   pages: linkDashboard.value.pages || 0,
   size: linkDashboard.value.size || linkQuery.size,
 }));
+const linkSummaryRows = computed(() => linkSummary.value.data || []);
+const linkSummaryMeta = computed(() => ({
+  total: linkSummary.value.total || 0,
+  page: linkSummary.value.page || 1,
+  pages: linkSummary.value.pages || 0,
+  size: linkSummary.value.size || linkSummaryQuery.size,
+}));
+const linkSummaryTotals = computed(() => ({
+  links: 0,
+  rows: 0,
+  dataDays: 0,
+  firstDate: '',
+  lastDate: '',
+  orders: 0,
+  revenue: 0,
+  cost: 0,
+  costPct: 0,
+  shipping: 0,
+  shippingPct: 0,
+  grossProfit: 0,
+  grossMargin: 0,
+  promotion: 0,
+  promotionPct: 0,
+  platformProfit: 0,
+  profitRate: 0,
+  ...linkSummary.value.summary,
+}));
+const linkSummaryTopRows = computed(() => linkSummaryRows.value.slice(0, 15));
+const linkSummaryColumns = [
+  { key: 'linkId', label: '链接 ID' },
+  { key: 'productCode', label: '商品编码' },
+  { key: 'title', label: '商品标题' },
+  { key: 'storeName', label: '店铺' },
+  { key: 'brand', label: '品牌' },
+  { key: 'person', label: '负责人' },
+  { key: 'dataDays', label: '天数', format: (v) => Number(v || 0).toLocaleString() },
+  { key: 'orders', label: '单量', format: (v) => Number(v || 0).toLocaleString() },
+  { key: 'revenue', label: '收入(万)', format: formatSummaryWan },
+  { key: 'cost', label: '成本(万)', format: formatSummaryWan },
+  { key: 'costPct', label: '成本占比', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'shipping', label: '快递(万)', format: formatSummaryWan },
+  { key: 'shippingPct', label: '快递占比', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'costShipping', label: '成本+快递(万)', format: formatSummaryWan },
+  { key: 'costShippingPct', label: '成本+快递占比', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'grossProfit', label: '毛利(万)', format: formatSummaryWan },
+  { key: 'grossMargin', label: '毛利率', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'promotion', label: '推广费(万)', format: formatSummaryWan },
+  { key: 'promotionPct', label: '推广占比', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'platformProfit', label: '平台利润(万)', format: formatSummaryWan },
+  { key: 'profitRate', label: '利润率', format: formatSummaryPercent, tone: 'rate' },
+  { key: 'firstDate', label: '开始日期' },
+  { key: 'lastDate', label: '结束日期' },
+];
+const linkSummaryRevenueOption = computed(() => ({
+  color: [colorTokens.blue],
+  tooltip: { trigger: 'axis', valueFormatter: (value) => `${formatSummaryWan(value)} 万` },
+  grid: { left: 56, right: 20, top: 28, bottom: 64 },
+  xAxis: { type: 'category', data: linkSummaryTopRows.value.map((row) => row.linkId), axisLabel: { color: '#718096', rotate: 35, formatter: (value) => String(value).slice(-8) }, axisLine: { lineStyle: { color: '#dbe4f0' } } },
+  yAxis: { type: 'value', axisLabel: { color: '#718096', formatter: (value) => `${(Number(value || 0) / 10000).toFixed(0)}万` }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+  series: [{ name: '收入', type: 'bar', barMaxWidth: 28, data: linkSummaryTopRows.value.map((row) => row.revenue), itemStyle: { borderRadius: [5, 5, 0, 0] } }],
+}));
+const linkSummaryRateOption = computed(() => ({
+  color: [colorTokens.rose, colorTokens.amber],
+  tooltip: { trigger: 'axis', valueFormatter: (value) => `${Number(value || 0).toFixed(1)}%` },
+  legend: { top: 0, right: 0, textStyle: { color: '#718096' } },
+  grid: { left: 48, right: 20, top: 42, bottom: 64 },
+  xAxis: { type: 'category', data: linkSummaryTopRows.value.map((row) => row.linkId), axisLabel: { color: '#718096', rotate: 35, formatter: (value) => String(value).slice(-8) }, axisLine: { lineStyle: { color: '#dbe4f0' } } },
+  yAxis: { type: 'value', axisLabel: { color: '#718096', formatter: '{value}%' }, splitLine: { lineStyle: { color: '#edf2f7' } } },
+  series: [
+    { name: '利润率', type: 'bar', barMaxWidth: 22, data: linkSummaryTopRows.value.map((row) => row.profitRate), itemStyle: { borderRadius: [4, 4, 0, 0] } },
+    { name: '推广占比', type: 'bar', barMaxWidth: 22, data: linkSummaryTopRows.value.map((row) => row.promotionPct), itemStyle: { borderRadius: [4, 4, 0, 0] } },
+  ],
+}));
 const linkAlertGroups = computed(() => {
   const alerts = linkDashboard.value.alerts || {};
   const counts = linkDashboard.value.alertCounts || {};
@@ -879,6 +1008,8 @@ function formatLinkValue(value, key, row = {}) {
   if (typeof value === 'number') return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2);
   return String(value);
 }
+function formatSummaryWan(value) { return (Number(value || 0) / 10000).toFixed(2); }
+function formatSummaryPercent(value) { return `${Number(value || 0).toFixed(1)}%`; }
 function formatLinkRate(value) { return value === null || value === undefined || value === '' || Number.isNaN(Number(value)) ? '-' : `${(Number(value) * 100).toFixed(1)}%`; }
 function linkRateTone(value) { if (value === null || value === undefined || value === '' || Number.isNaN(Number(value))) return 'missing'; return Number(value) < 0 ? 'negative' : 'positive'; }
 
@@ -1009,7 +1140,7 @@ const goalBrandOption = computed(() => ({ color: [colorTokens.teal, '#b9d5d0'], 
 
 const DataTable = defineComponent({
   props: { columns: { type: Array, required: true }, rows: { type: Array, required: true } },
-  setup(props) { return () => h('div', { class: 'table-scroll' }, [h('table', {}, [h('thead', {}, [h('tr', {}, props.columns.map((column) => h('th', { key: column.key }, column.label)))]), h('tbody', {}, props.rows.length ? props.rows.map((row) => h('tr', { key: row.code || row.store || row.name }, props.columns.map((column) => h('td', { key: column.key, class: column.tone }, column.format ? column.format(row[column.key]) : row[column.key] ?? '—')))) : [h('tr', {}, [h('td', { colSpan: props.columns.length, class: 'empty-cell' }, '暂无数据')])])])]); },
+  setup(props) { return () => h('div', { class: 'table-scroll' }, [h('table', {}, [h('thead', {}, [h('tr', {}, props.columns.map((column) => h('th', { key: column.key }, column.label)))]), h('tbody', {}, props.rows.length ? props.rows.map((row) => h('tr', { key: row.code || row.store || row.name || row.linkId }, props.columns.map((column) => h('td', { key: column.key, class: column.tone }, column.format ? column.format(row[column.key]) : row[column.key] ?? '—')))) : [h('tr', {}, [h('td', { colSpan: props.columns.length, class: 'empty-cell' }, '暂无数据')])])])]); },
 });
 
 function focusProfitRateLine(params) {
@@ -1027,12 +1158,13 @@ function switchTab(key) {
     if (!linkDataDateEnd.value) linkDataDateEnd.value = dateEnd.value;
     if (!linkDashboardRows.value.length || !links.value.length) refreshLinkViews();
   }
+  if (key === 'link-summary' && !linkSummaryRows.value.length) fetchLinkSummary(1);
 }
 function goalNodeExpanded(key) { return expandedGoalNodes.value.has(key); }
 function toggleGoalNode(key) { const next = new Set(expandedGoalNodes.value); if (next.has(key)) { next.delete(key); if (key === 'root') { next.delete('brand'); next.delete('person'); } } else next.add(key); expandedGoalNodes.value = next; }
 function setRange(preset) { rangePreset.value = preset; const dates = availableDates.value; if (!dates.length) return; if (preset === 'all') { dateStart.value = dates[0]; dateEnd.value = dates.at(-1); } else if (preset === 'month') { const month = dates.at(-1).slice(0, 7); const inMonth = dates.filter((date) => date.startsWith(month)); dateStart.value = inMonth[0]; dateEnd.value = inMonth.at(-1); } else { dateStart.value = dates[Math.max(0, dates.length - 7)]; dateEnd.value = dates.at(-1); } }
 function globalFilterParams() { return { link_ids: globalFilters.link_ids.trim(), product_code: globalFilters.product_code.trim(), store_name: globalFilters.store_name.trim(), store_person: globalFilters.store_person }; }
-async function applyRange() { if (dateStart.value > dateEnd.value) [dateStart.value, dateEnd.value] = [dateEnd.value, dateStart.value]; linkDataDateStart.value = dateStart.value; linkDataDateEnd.value = dateEnd.value; rangePreset.value = ''; await loadAll(globalFilterParams()); if (activeTab.value === 'links') await refreshLinkViews(); }
+async function applyRange() { if (dateStart.value > dateEnd.value) [dateStart.value, dateEnd.value] = [dateEnd.value, dateStart.value]; linkDataDateStart.value = dateStart.value; linkDataDateEnd.value = dateEnd.value; rangePreset.value = ''; await loadAll(globalFilterParams()); if (activeTab.value === 'links') await refreshLinkViews(); if (activeTab.value === 'link-summary') await fetchLinkSummary(1); }
 async function clearGlobalFilters() { Object.assign(globalFilters, { link_ids: '', product_code: '', store_name: '', store_person: '' }); await applyRange(); }
 function loadTargetForm() { const source = activeTarget.value || {}; targetForm.monthTarget = Number(source.monthTarget || 0); targetForm.profitRate = Number(source.profitRate || 0); targetForm.persons = { ...(source.persons || {}) }; targetForm.brands = { ...(source.brands || {}) }; }
 async function saveCurrentTargets() { savingTargets.value = true; targetMessage.value = ''; try { await saveTargets(activeMonth.value, { monthTarget: targetForm.monthTarget || '', profitRate: targetForm.profitRate || '', persons: targetForm.persons, brands: targetForm.brands }); targetMessage.value = '已保存并同步到 API'; } catch (err) { targetMessage.value = err.message; } finally { savingTargets.value = false; } }
@@ -1054,6 +1186,7 @@ async function fetchLinks(page = 1) {
   selectedLinks.value = [];
 }
 async function fetchLinkDashboard(page = 1) { await loadLinkDashboard({ page, size: linkQuery.size, start: dateStart.value, end: dateEnd.value, search: linkQuery.search, link_ids: globalFilters.link_ids, product_code: globalFilters.product_code, store_name: globalFilters.store_name, store_person: globalFilters.store_person }); }
+async function fetchLinkSummary(page = 1) { await loadLinkSummary({ page, size: linkSummaryQuery.size, start: dateStart.value, end: dateEnd.value, search: linkSummaryQuery.search, link_ids: globalFilters.link_ids, product_code: globalFilters.product_code, store_name: globalFilters.store_name, store_person: globalFilters.store_person }); }
 async function refreshLinkViews() { await Promise.all([fetchLinkDashboard(1), fetchLinks(1)]); }
 function refreshLinkData() { fetchLinks(1); }
 function scheduleLinkRefresh() { window.clearTimeout(linkRefreshTimer); linkRefreshTimer = window.setTimeout(refreshLinkViews, 240); }
@@ -1109,7 +1242,55 @@ function exportLinksCsv() {
 }
 const allLinksSelected = computed(() => links.value.length > 0 && links.value.every((row) => selectedLinks.value.includes(row['链接id'])));
 function toggleAllLinks(event) { selectedLinks.value = event.target.checked ? links.value.map((row) => row['链接id']) : []; }
-async function submitSelectedLinks() { if (!selectedLinks.value.length) return; const stores = links.value.filter((row) => selectedLinks.value.includes(row['链接id'])).map((row) => row['店铺名称']).filter(Boolean); const response = await submitDelist({ link_ids: selectedLinks.value, store_names: [...new Set(stores)], operator: '利润率看板' }); window.alert(response?.success ? `已提交 ${selectedLinks.value.length} 条下架任务` : response?.error || '提交失败'); selectedLinks.value = []; }
+async function submitSelectedLinks() { if (!selectedLinks.value.length) return; const stores = links.value.filter((row) => selectedLinks.value.includes(row['链接id'])).map((row) => row['店铺名称']).filter(Boolean); const response = await submitDelist({ task_type: 'delist', operation: 'delist', operation_type: 'delist', operation_name: '产品下架', operation_label: '产品下架', link_ids: selectedLinks.value, store_names: [...new Set(stores)], operator: '利润率看板' }); window.alert(response?.success ? `已提交 ${selectedLinks.value.length} 条下架任务` : response?.error || '提交失败'); selectedLinks.value = []; }
+const selectedLinkRows = computed(() => selectedLinks.value.map((linkId) => {
+  const row = links.value.find((item) => String(item['链接id']) === String(linkId));
+  return { linkId, storeName: row?.['店铺名称'] || '' };
+}));
+function openPromotionAdjust() {
+  if (!selectedLinks.value.length) return;
+  adjustPreset.value = 0.05;
+  adjustMessage.value = '';
+  adjustModalOpen.value = true;
+}
+function closePromotionAdjust() {
+  if (!adjustingPromotion.value) adjustModalOpen.value = false;
+}
+async function submitPromotionAdjust() {
+  const preset = promotionAdjustPresets.find((item) => item.value === adjustPreset.value);
+  if (!preset) {
+    adjustMessage.value = '请选择投产调整档次';
+    return;
+  }
+  const value = preset.value;
+  adjustingPromotion.value = true;
+  adjustMessage.value = '';
+  try {
+    const response = await sendPromotionAdjust({
+      task_type: 'promotion_adjust',
+      operation: 'promotion_adjust',
+      operation_type: 'promotion_adjust',
+      operation_name: '调整投产',
+      operation_label: `${preset.label} ${preset.display}`,
+      adjustment_preset_key: preset.key,
+      adjustment_label: preset.label,
+      adjustment_display: preset.display,
+      link_ids: [...selectedLinks.value],
+      store_names: selectedLinkRows.value.map((item) => item.storeName),
+      direction: 'up',
+      value,
+      operator: '利润率看板',
+    });
+    if (!response?.success) throw new Error(response?.error || '调整投产提交失败');
+    adjustModalOpen.value = false;
+    window.alert(`已提交 ${selectedLinks.value.length} 条调整投产任务`);
+    selectedLinks.value = [];
+  } catch (err) {
+    adjustMessage.value = err.message || '调整投产提交失败';
+  } finally {
+    adjustingPromotion.value = false;
+  }
+}
 
 watch([availableDates, targetMonths], () => {
   if (!dateStart.value && availableDates.value.length) setRange('month');

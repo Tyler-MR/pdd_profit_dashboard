@@ -14,9 +14,13 @@ services:
       - "127.0.0.1:8090:8090"
     environment:
       PROFIT_DELIST_FILE: /app/data/delist_tasks.json
+      PROFIT_ADJUST_FILE: /app/data/promotion_adjust_tasks.json
+      PROFIT_OPERATION_FILE: /app/data/operation_tasks.json
     volumes:
       # 下架任务是运行时数据，不提交到 Git；挂载宿主机文件以保留现有队列。
       - ../delist_tasks.json:/app/data/delist_tasks.json
+      - ../promotion_adjust_tasks.json:/app/data/promotion_adjust_tasks.json
+      - ../operation_tasks.json:/app/data/operation_tasks.json
     networks:
       - profit
 

@@ -33,6 +33,24 @@ Copy-Item .env.example .env
 
 如果只使用数据库中已有的数据，可以不配置网络文件目录；ETL 自动同步功能需要配置 `PROFIT_NETWORK_BASE` 和 `PROFIT_PROMOTION_BASE`。
 
+## 本地利润率数据定时更新
+
+利润率 ETL 在 Windows 本地电脑执行：先读取共享目录，再清洗 Excel 并写入 `bi.pdd_web_profit_data`，Linux 只负责读取 MySQL 提供 API。
+
+运行脚本：
+
+```powershell
+python .\tools\update_profit_database.py
+```
+
+脚本使用仓库外的 `C:\Users\Financial\.config\pdd_profit_etl.env`，共享目录凭据保存在 Windows 凭据管理器中；日志写入 `logs\profit_etl.log`。安装或调整每日计划任务：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\register_profit_etl_task.ps1 -At 09:00
+```
+
+计划任务只扫描 `日利润率\6月` 和 `日利润率\7月` 的直属 Excel 文件，不递归读取月份目录内的子文件夹。源目录不可访问或没有有效文件时，脚本会直接失败并保留原数据库表。
+
 ## 启动开发环境
 
 安装 Python 依赖：

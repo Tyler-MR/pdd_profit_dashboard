@@ -223,7 +223,7 @@ class Server(SimpleHTTPRequestHandler):
             elif path == "/api/wdt/orders":
                 result = wdt_query_all(data)
                 self.json_resp(result)
-            elif path in ("/api/delist", "/api/delist/complete"):
+            elif path in ("/api/operation", "/api/operation/complete", "/api/delist", "/api/delist/complete", "/api/promotion-adjust", "/api/promotion-adjust/complete"):
                 # 8080 仅作为旧入口，统一转发到 FastAPI 的任务队列。
                 self._proxy_to_api("POST", raw)
             elif path.startswith("/api/v3"):
@@ -288,7 +288,7 @@ class Server(SimpleHTTPRequestHandler):
             plats = {}
             for t in tabs: plats[t[1]] = plats.get(t[1],0)+1
             self.json_resp({"total_tables":len(tabs),"platforms":plats})
-        elif path in ("/api/delist/pending", "/api/delist/history"):
+        elif path in ("/api/operation/pending", "/api/operation/history", "/api/delist/pending", "/api/delist/history", "/api/promotion-adjust/pending", "/api/promotion-adjust/history"):
             # B电脑脚本仍访问 192.168.16.45:8080，保持入口兼容但不再维护第二份队列。
             self._proxy_to_api("GET")
         elif path.startswith("/api/v3"):

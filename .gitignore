@@ -8,6 +8,7 @@
 
 # Python
 __pycache__/
+stock_exports/
 *.py[cod]
 *.pyd
 .venv/
@@ -23,7 +24,10 @@ profit-dashboard-vue/dist/
 # Local data, ETL cache and task state
 cache_v3/
 cache_v3_etl/
+logs/
 delist_tasks.json
+promotion_adjust_tasks.json
+operation_tasks.json
 *.sqlite
 *.db
 
@@ -39,7 +43,6 @@ _*.py
 profit-dashboard.html
 bi_api_server.py
 order_api.py
-b_computer_delist_worker.py
 
 # OS/editor files
 .DS_Store
